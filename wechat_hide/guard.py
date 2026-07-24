@@ -36,7 +36,7 @@ def run_guard(settings: Settings) -> None:
 
     print("守护已启动（macOS）")
     print("  仅本人 → 微信可用")
-    print("  其他人脸 / 陌生人 / 长时间无人 → 隐藏微信")
+    print("  其他人脸 / 陌生人 / 离开摄像头 → 隐藏微信")
     print("按 Q 退出。")
     if not controller.is_running():
         print("提示：当前未检测到微信进程，请先打开微信；启动后会自动生效。")
@@ -51,30 +51,51 @@ def run_guard(settings: Settings) -> None:
         while True:
             ok, frame = cap.read()
             if not ok:
-                time.sleep(0.05)
+                time.sleep(0.01)
                 continue
+            for _ in range(2):
+                peeked, nxt = cap.read()
+                if peeked and nxt is not None:
+                    frame = nxt
+                else:
+                    break
 
             frame = cv2.flip(frame, 1)
             hits = engine.detect(frame)
             decision = decide(hits)
 
             now = time.time()
+            absent_timeout = False
             if decision == GuardState.UNKNOWN:
                 if absent_since is None:
                     absent_since = now
                 elif now - absent_since >= settings.absent_lock_seconds:
                     decision = GuardState.LOCKED
+                    absent_timeout = True
             else:
                 absent_since = None
 
-            if decision == pending:
+            if absent_timeout and applied != GuardState.LOCKED:
+                try:
+                    controller.lock()
+                    applied = GuardState.LOCKED
+                    pending = GuardState.LOCKED
+                    pending_count = settings.debounce_frames
+                    msg = "本人离开摄像头 → 已锁定微信"
+                except RuntimeError as exc:
+                    msg = f"微信控制失败: {exc}"
+                if msg != last_log:
+                    print(msg)
+                    last_log = msg
+            elif decision == pending:
                 pending_count += 1
             else:
                 pending = decision
                 pending_count = 1
 
             if (
-                pending in (GuardState.LOCKED, GuardState.UNLOCKED)
+                not absent_timeout
+                and pending in (GuardState.LOCKED, GuardState.UNLOCKED)
                 and pending_count >= settings.debounce_frames
                 and pending != applied
             ):
@@ -82,7 +103,7 @@ def run_guard(settings: Settings) -> None:
                     if pending == GuardState.LOCKED:
                         controller.lock()
                         applied = GuardState.LOCKED
-                        msg = "检测到其他人脸或本人离开 → 已锁定微信"
+                        msg = "检测到其他人脸 → 已锁定微信"
                     else:
                         controller.unlock()
                         applied = GuardState.UNLOCKED

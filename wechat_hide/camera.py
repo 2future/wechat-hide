@@ -21,9 +21,16 @@ def open_camera(index: int = 0) -> cv2.VideoCapture:
             errors.append(f"{name}: {exc}")
             continue
         if cap.isOpened():
+            # Lower capture resolution → less data to decode & detect
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            cap.set(cv2.CAP_PROP_FPS, 30)
+            try:
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            except Exception:
+                pass
             ok, frame = cap.read()
             if ok and frame is not None and getattr(frame, "size", 0) > 0:
-                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                 return cap
             cap.release()
             errors.append(f"{name}: opened but read() failed (often camera permission denied)")

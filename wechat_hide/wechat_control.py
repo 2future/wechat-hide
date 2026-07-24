@@ -36,12 +36,16 @@ def create_controller(app_names: list[str]) -> WeChatController:
     )
 
 
-def _osascript(script: str) -> tuple[bool, str]:
-    proc = subprocess.run(
-        ["osascript", "-e", script],
-        capture_output=True,
-        text=True,
-    )
+def _osascript(script: str, timeout: float = 2.0) -> tuple[bool, str]:
+    try:
+        proc = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "osascript timeout"
     out = (proc.stdout or "").strip()
     err = (proc.stderr or "").strip()
     if proc.returncode != 0:
@@ -56,10 +60,19 @@ class MacWeChatController(WeChatController):
         self.app_names = app_names
         self._locked = False
         self._active_name: Optional[str] = None
-        self._was_frontmost = False
+        self._name_checked_at = 0.0
 
-    def _running_name(self) -> Optional[str]:
+    def _running_name(self, *, force: bool = False) -> Optional[str]:
+        # Cache process name briefly — resolving via AppleScript is slow
+        now = time.time()
+        if (
+            not force
+            and self._active_name
+            and (now - self._name_checked_at) < 5.0
+        ):
+            return self._active_name
         name = resolve_wechat_process_name(self.app_names)
+        self._name_checked_at = now
         if name:
             self._active_name = name
         return name
@@ -67,56 +80,46 @@ class MacWeChatController(WeChatController):
     def is_running(self) -> bool:
         return self._running_name() is not None
 
-    def _is_frontmost(self, name: str) -> bool:
-        ok, out = _osascript(
-            'tell application "System Events" to get name of first application process whose frontmost is true'
-        )
-        return ok and out.strip() == name
-
     def lock(self) -> bool:
         name = self._running_name()
         if not name:
+            name = self._running_name(force=True)
+        if not name:
             return False
 
-        self._was_frontmost = self._is_frontmost(name)
-
-        # 1) Hide from Dock / App Switcher clutter
-        # 2) Minimize any visible windows (fallback if hide is blocked)
-        # 3) If WeChat was frontmost, activate Finder so content is not left on screen
+        # One AppleScript round-trip: hide + optional Finder activate
         script = f'''
+        set didHide to false
         tell application "System Events"
           if exists process "{name}" then
+            set frontApp to name of first application process whose frontmost is true
             set visible of process "{name}" to false
+            set didHide to true
+            if frontApp is "{name}" then
+              tell application "Finder" to activate
+            end if
           end if
         end tell
-        try
-          tell application "{name}"
-            set miniaturized of every window to true
-          end tell
-        end try
+        return didHide
         '''
-        ok, err = _osascript(script)
-        if not ok:
-            # Retry with only System Events hide
+        ok, out = _osascript(script, timeout=1.5)
+        if not ok or out.lower() in ("false", "0"):
             ok2, err2 = _osascript(
-                f'tell application "System Events" to set visible of process "{name}" to false'
+                f'tell application "System Events" to set visible of process "{name}" to false',
+                timeout=1.0,
             )
             if not ok2:
                 raise RuntimeError(
                     "无法锁定微信。请到「系统设置 → 隐私与安全性 → 辅助功能」"
-                    f"允许当前终端/Python。详情: {err or err2}"
+                    f"允许当前终端/Python。详情: {err2}"
                 )
-
-        if self._was_frontmost:
-            _osascript('tell application "Finder" to activate')
 
         self._locked = True
         return True
 
     def unlock(self) -> bool:
-        name = self._active_name or self._running_name()
+        name = self._active_name or self._running_name(force=True)
         if not name:
-            # WeChat may have been quit while locked
             self._locked = False
             return False
 
@@ -126,26 +129,15 @@ class MacWeChatController(WeChatController):
             set visible of process "{name}" to true
           end if
         end tell
-        try
-          tell application "{name}"
-            set miniaturized of every window to false
-          end tell
-        end try
         '''
-        ok, err = _osascript(script)
+        ok, err = _osascript(script, timeout=1.5)
         if not ok:
-            ok2, err2 = _osascript(
-                f'tell application "System Events" to set visible of process "{name}" to true'
+            raise RuntimeError(
+                "无法恢复微信显示。"
+                f"请检查辅助功能权限。详情: {err}"
             )
-            if not ok2:
-                raise RuntimeError(
-                    "无法恢复微信显示。"
-                    f"请检查辅助功能权限。详情: {err or err2}"
-                )
 
-        # Do not force WeChat to front — only restore visibility
         self._locked = False
-        self._was_frontmost = False
         return True
 
 

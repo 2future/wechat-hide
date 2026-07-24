@@ -44,6 +44,7 @@ HTML_PAGE = """<!DOCTYPE html>
     --accent: #0071e3;
     --ok: #1a7f37;
     --bad: #d1242f;
+    --warn: #b54708;
   }
   * { box-sizing: border-box; }
   body {
@@ -58,7 +59,40 @@ HTML_PAGE = """<!DOCTYPE html>
     padding: 24px 20px 40px;
   }
   h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.02em; }
-  .sub { color: var(--muted); margin-bottom: 20px; }
+  .sub { color: var(--muted); margin-bottom: 16px; }
+  .banner {
+    display: none;
+    margin: 0 0 16px;
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1px solid transparent;
+    font-size: 16px;
+    font-weight: 650;
+    line-height: 1.45;
+  }
+  .banner.show { display: block; }
+  .banner.info {
+    background: #e8f2ff;
+    border-color: #b3d4ff;
+    color: #0b4ea2;
+  }
+  .banner.success {
+    background: #eaf8ee;
+    border-color: #9ad7ad;
+    color: var(--ok);
+  }
+  .banner.warn {
+    background: #fff6e8;
+    border-color: #f0c48a;
+    color: var(--warn);
+  }
+  .banner .subline {
+    display: block;
+    margin-top: 4px;
+    font-size: 14px;
+    font-weight: 500;
+    opacity: 0.9;
+  }
   .grid {
     display: grid;
     grid-template-columns: 1.6fr 0.9fr;
@@ -111,7 +145,20 @@ HTML_PAGE = """<!DOCTYPE html>
     color: #fff;
     font-weight: 600;
   }
-  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.guard-cta {
+    background: var(--ok);
+    border-color: var(--ok);
+    color: #fff;
+    font-weight: 700;
+    font-size: 16px;
+    padding: 14px 14px;
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(26,127,55,0.35); }
+    50% { transform: scale(1.02); box-shadow: 0 0 0 8px rgba(26,127,55,0); }
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; animation: none; }
   .divider { height: 1px; background: var(--line); margin: 14px 0; }
   #log {
     height: 220px;
@@ -135,6 +182,9 @@ HTML_PAGE = """<!DOCTYPE html>
       </div>
       <span id="badge" class="badge">待命</span>
     </div>
+
+    <div id="banner" class="banner"></div>
+
     <div class="grid">
       <div class="card">
         <img id="preview" class="preview" src="/video" alt="camera preview" />
@@ -160,6 +210,17 @@ HTML_PAGE = """<!DOCTYPE html>
     <div class="tip">若黑屏：系统设置 → 隐私与安全性 → 摄像头 → 勾选「终端」，然后刷新本页。</div>
   </div>
 <script>
+let lastFlash = '';
+function showBanner(text, type, subline) {
+  const el = document.getElementById('banner');
+  if (!text) {
+    el.className = 'banner';
+    el.innerHTML = '';
+    return;
+  }
+  el.className = 'banner show ' + (type || 'info');
+  el.innerHTML = text + (subline ? ('<span class="subline">' + subline + '</span>') : '');
+}
 async function api(action) {
   const res = await fetch('/api/' + action, { method: 'POST' });
   const data = await res.json();
@@ -181,10 +242,30 @@ async function refresh() {
   document.getElementById('camera').textContent = s.camera;
   document.getElementById('log').textContent = (s.logs || []).join('\\n');
   document.getElementById('btn-enroll').disabled = s.mode === 'ENROLL' || s.mode === 'GUARD';
-  document.getElementById('btn-guard').textContent = s.mode === 'GUARD' ? '停止守护' : '开始守护';
+
+  const guardBtn = document.getElementById('btn-guard');
+  const guarding = s.mode === 'GUARD';
+  const enrolled = s.owner === '已录入';
+  guardBtn.textContent = guarding ? '停止守护' : '开始守护';
+  guardBtn.className = (!guarding && enrolled) ? 'guard-cta' : (guarding ? '' : '');
+
   if (s.mode === 'GUARD') setBadge(s.lock === 'LOCKED' ? '已锁定' : '守护中', s.lock === 'LOCKED' ? 'lock' : 'on');
   else if (s.mode === 'ENROLL') setBadge('录入中', '');
   else setBadge('待命', '');
+
+  // One-shot flash (e.g. enroll success)
+  if (s.flash && s.flash !== lastFlash) {
+    lastFlash = s.flash;
+    showBanner(s.flash, 'success', '请点击下方绿色按钮「开始守护」');
+  } else if (guarding) {
+    showBanner('守护运行中', 'success', '检测到其他人脸或离开摄像头时，将自动隐藏微信');
+  } else if (s.mode === 'ENROLL') {
+    showBanner('正在录入人脸…', 'info', '请正对摄像头，保持光线充足');
+  } else if (!enrolled) {
+    showBanner('欢迎使用 WeChat Hide', 'warn', '请先点击「录入本人人脸」，完成后点击「开始守护」');
+  } else {
+    showBanner('人脸已就绪，请开始守护', 'info', '点击下方绿色按钮「开始守护」后才会自动隐藏微信');
+  }
 }
 setInterval(refresh, 800);
 refresh();
@@ -216,6 +297,7 @@ class AppState:
     logs: list[str] = field(default_factory=list)
     stop: threading.Event = field(default_factory=threading.Event)
     alert: str = ""
+    flash: str = ""  # one-shot prominent banner text for UI
 
     def log(self, msg: str) -> None:
         stamp = time.strftime("%H:%M:%S")
@@ -236,7 +318,13 @@ def _placeholder_jpeg(text: str) -> bytes:
 
 
 def _set_frame(state: AppState, bgr) -> None:
-    ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+    # Downscale preview before JPEG — big win for MJPEG streaming
+    h, w = bgr.shape[:2]
+    max_w = max(320, int(state.settings.preview_width))
+    if w > max_w:
+        scale = max_w / float(w)
+        bgr = cv2.resize(bgr, (max_w, max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 55])
     if not ok:
         return
     with state.frame_lock:
@@ -275,8 +363,15 @@ def _loop(state: AppState) -> None:
                 continue
             ok, frame = state.cap.read()
             if not ok or frame is None:
-                time.sleep(0.05)
+                time.sleep(0.01)
                 continue
+            # Drop buffered stale frames so absence is detected sooner
+            for _ in range(2):
+                peeked, nxt = state.cap.read()
+                if peeked and nxt is not None:
+                    frame = nxt
+                else:
+                    break
             frame = cv2.flip(frame, 1)
             hits = state.engine.detect(frame)
             state.faces = len(hits)
@@ -292,8 +387,10 @@ def _loop(state: AppState) -> None:
             _set_frame(state, draw_overlay(frame, hits, status))
         except Exception as exc:
             state.log(f"画面错误: {exc}")
-            time.sleep(0.2)
-        time.sleep(max(0.03, state.settings.frame_interval_ms / 1000.0))
+            time.sleep(0.05)
+            continue
+        # Pace loop; detection already downscaled so keep interval small
+        time.sleep(max(0.01, state.settings.frame_interval_ms / 1000.0))
 
 
 def _handle_enroll(state: AppState, hits) -> None:
@@ -311,8 +408,9 @@ def _handle_enroll(state: AppState, hits) -> None:
         state.engine.save_owner(state.enroll_embeddings)
         state.mode = AppMode.IDLE
         state.enroll_embeddings = []
-        state.alert = "录入完成，可以开始守护。"
-        state.log("录入完成")
+        state.flash = "人脸录入成功！"
+        state.alert = "人脸录入成功！请点击「开始守护」。"
+        state.log("录入完成，请点击开始守护")
 
 
 def _handle_guard(state: AppState, hits) -> None:
@@ -320,13 +418,27 @@ def _handle_guard(state: AppState, hits) -> None:
         return
     decision = decide(hits)
     now = time.time()
+    absent_timeout = False
     if decision == GuardState.UNKNOWN:
         if state.absent_since is None:
             state.absent_since = now
         elif now - state.absent_since >= state.settings.absent_lock_seconds:
             decision = GuardState.LOCKED
+            absent_timeout = True
     else:
         state.absent_since = None
+
+    # Leaving the camera: lock as soon as absence timeout hits (don't wait debounce)
+    if absent_timeout and state.applied != GuardState.LOCKED:
+        try:
+            state.controller.lock()
+            state.applied = GuardState.LOCKED
+            state.pending = GuardState.LOCKED
+            state.pending_count = state.settings.debounce_frames
+            state.log("本人离开摄像头 → 已锁定微信")
+        except RuntimeError as exc:
+            state.log(f"微信控制失败: {exc}")
+        return
 
     if decision == state.pending:
         state.pending_count += 1
@@ -343,7 +455,7 @@ def _handle_guard(state: AppState, hits) -> None:
             if state.pending == GuardState.LOCKED:
                 state.controller.lock()
                 state.applied = GuardState.LOCKED
-                state.log("检测到其他人脸或本人离开 → 已锁定微信")
+                state.log("检测到其他人脸 → 已锁定微信")
             else:
                 state.controller.unlock()
                 state.applied = GuardState.UNLOCKED
@@ -361,6 +473,8 @@ def _status(state: AppState) -> dict:
     camera = "正常" if state.camera_ok else f"不可用（{state.camera_error[:80]}）"
     alert = state.alert
     state.alert = ""
+    flash = state.flash
+    state.flash = ""
     return {
         "mode": state.mode.name,
         "owner": owner,
@@ -370,6 +484,7 @@ def _status(state: AppState) -> dict:
         "camera": camera,
         "logs": state.logs[-40:],
         "message": alert,
+        "flash": flash,
     }
 
 
@@ -492,7 +607,7 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n")
                     self.wfile.flush()
-                    time.sleep(0.08)
+                    time.sleep(0.04)
             except (BrokenPipeError, ConnectionResetError):
                 return
             return

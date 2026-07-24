@@ -27,16 +27,19 @@ class Settings:
 
     camera_index: int = 0
     # Cosine similarity threshold for owner matching (0~1, higher = stricter)
-    match_threshold: float = 0.82
+    match_threshold: float = 0.78
     # Require this many consecutive frames before changing lock state
-    debounce_frames: int = 5
-    # Poll interval in milliseconds between camera frames
-    frame_interval_ms: int = 200
+    debounce_frames: int = 2
+    # Poll interval in milliseconds between processed frames
+    frame_interval_ms: int = 30
+    # Max width for face detection (downscale camera frame first — big speed win)
+    detect_width: int = 320
+    # Preview / stream max width
+    preview_width: int = 640
     # Lock WeChat when no face is visible for this many seconds
-    absent_lock_seconds: float = 8.0
+    absent_lock_seconds: float = 0.2
     # Show local camera preview window
     show_preview: bool = True
-    # Process / app names to try (platform-specific extras added at runtime)
     # macOS process names (official app is usually "WeChat")
     wechat_names: list[str] = field(
         default_factory=lambda: ["WeChat", "微信", "Weixin"]
