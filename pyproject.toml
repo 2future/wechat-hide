@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wechat-hide"
+version = "1.0.0"
+description = "macOS: lock WeChat when other faces appear; unlock when only the owner is present."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+  "opencv-python>=4.8.0",
+  "numpy>=1.24.0",
+  "Pillow>=10.0.0",
+  "pywebview>=5.0",
+]
+
+[project.scripts]
+wechat-hide = "wechat_hide.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["wechat_hide*"]

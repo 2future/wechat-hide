@@ -1,0 +1,22 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Personal / local runtime data (do not upload face embeddings)
+data/owner.json
+data/config.json
+data/app.log
+
+# Downloaded ML models
+models/*.onnx
+models/*.tmp
+
+# Local macOS app bundles (machine-specific)
+*.app/
+WeChatHide.app/
+打开WeChatHide.app/
